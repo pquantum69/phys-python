@@ -1,0 +1,114 @@
+"""
+Test a uniform PRNG via the Monte Carlo method for pi.
+
+  - Generate N points (x, y) ~ U(0,1)^2.
+  - The fraction falling inside the unit quarter-circle (x^2 + y^2 <= 1)
+    estimates pi/4, so  pi_hat = 4 * (points_inside / N).
+  - If the PRNG is uniform, pi_hat -> pi as N -> infinity.
+  - We also study how the error shrinks with N and add a statistical check.
+
+Run:  python monte_carlo_pi.py
+"""
+
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.stats import norm
+
+# ---------- 1. PRNG under test -------------------------------------------------
+SEED = 42
+N_MAX = 1_000_000                   # max sample size
+CHECKPOINTS = np.logspace(-1, 6, 50).astype(int)  # N values to evaluate
+
+rng = np.random.default_rng(SEED)
+
+
+# ---------- 2. Generate all samples up front -----------------------------------
+samples = rng.random((N_MAX, 2))                 # shape (N_MAX, 2)
+x, y = samples[:, 0], samples[:, 1]
+inside = (x * x + y * y) <= 1.0                  # bool array: inside quarter circle?
+
+
+# ---------- 3. Visual: scatter + quarter circle --------------------------------
+fig, axes = plt.subplots(1, 2, figsize=(14, 6))
+
+mask = np.random.default_rng(0).choice(N_MAX, size=5000, replace=False)
+axes[0].scatter(x[mask][inside[mask]], y[mask][inside[mask]],
+                s=3, color="steelblue", alpha=0.6, label="inside")
+axes[0].scatter(x[mask][~inside[mask]], y[mask][~inside[mask]],
+                s=3, color="tomato",   alpha=0.6, label="outside")
+theta = np.linspace(0, np.pi / 2, 400)
+axes[0].plot(np.cos(theta), np.sin(theta), "k-", lw=2, label="unit quarter circle")
+axes[0].set_aspect("equal")
+axes[0].set_xlim(0, 1); axes[0].set_ylim(0, 1)
+axes[0].set_title(f"Monte Carlo sampling (5,000 of {N_MAX:,} points shown)")
+axes[0].legend(loc="upper right")
+axes[0].set_xlabel("x"); axes[0].set_ylabel("y")
+
+
+# ---------- 4. Convergence of pi_hat(N) -----------------------------------------
+# Cumulative average tells us how the estimate converges as N grows.
+cum_inside = np.cumsum(inside)
+Ns = np.arange(1, N_MAX + 1)
+pi_hat = 4.0 * cum_inside / Ns
+
+# Standard error of the Monte Carlo estimator at each N:
+#   Var[pi_hat] = 16 * p(1-p) / N,  with p = pi/4  =>  sigma(N) ~ 4*sqrt(p(1-p)/N)
+p_true = np.pi / 4
+sigma_N = 4.0 * np.sqrt(p_true * (1 - p_true) / Ns)
+
+axes[1].plot(Ns, pi_hat, color="steelblue", lw=0.8, label=r"$\hat{\pi}(N)$")
+axes[1].axhline(np.pi, color="k", ls="--", lw=1, label=fr"true $\pi$ = {np.pi:.6f}")
+axes[1].fill_between(Ns, np.pi - 2 * sigma_N, np.pi + 2 * sigma_N,
+                     color="steelblue", alpha=0.15, label=r"$\pm 2\sigma$ band")
+axes[1].set_xscale("log")
+axes[1].set_xlabel("N (samples)")
+axes[1].set_ylabel(r"$\hat{\pi}$")
+axes[1].set_title(r"Convergence of Monte Carlo estimate of $\pi$")
+axes[1].legend(loc="upper right")
+axes[1].set_ylim(np.pi - 0.1, np.pi + 0.1)
+
+plt.tight_layout()
+plt.savefig("monte_carlo_pi.png", dpi=120)
+plt.show()
+
+
+# ---------- 5. Error vs N on a log-log plot ------------------------------------
+# Theory: |error| ~ c / sqrt(N).  Slope of -1/2 on log-log = good PRNG.
+err = np.abs(pi_hat - np.pi)
+
+plt.figure(figsize=(8, 5))
+plt.loglog(Ns, err, color="steelblue", lw=0.8, label=r"$|\hat{\pi} - \pi|$")
+plt.loglog(Ns, sigma_N, "k--", lw=1, label=r"theoretical $\sigma \propto 1/\sqrt{N}$")
+C = err[Ns == 10_000][0] * np.sqrt(10_000)         # fit a 1/sqrt(N) reference line
+plt.loglog(Ns, C / np.sqrt(Ns), "r:", lw=1, label=r"reference $C/\sqrt{N}$")
+plt.xlabel("N")
+plt.ylabel("absolute error")
+plt.title(r"Monte Carlo error scaling (slope $-1/2$ ⇒ unbiased estimator)")
+plt.legend()
+plt.grid(True, which="both", ls=":", alpha=0.5)
+plt.tight_layout()
+plt.savefig("monte_carlo_error_scaling.png", dpi=120)
+plt.show()
+
+
+# ---------- 6. Statistical check at the checkpoints ----------------------------
+# At each checkpoint, compute z = (pi_hat - pi) / sigma(N).
+# If the PRNG is uniform, z should be ~ N(0, 1).
+print(f"{'N':>10} | {'pi_hat':>10} | {'err':>10} | {'z-score':>8} | {'|z|<2?':>6}")
+print("-" * 60)
+passes, fails = 0, 0
+for n in CHECKPOINTS:
+    pi_n = pi_hat[n - 1]
+    sig = sigma_N[n - 1]
+    z = (pi_n - np.pi) / sig
+    ok = abs(z) < 2.0
+    passes += ok
+    fails  += not ok
+    print(f"{n:>10,} | {pi_n:>10.6f} | {abs(pi_n-np.pi):>10.6f} | {z:>+8.3f} | {str(ok):>6}")
+
+print()
+print(f"Checkpoints inside ±2σ : {passes} / {len(CHECKPOINTS)}")
+print(f"Expected ~95%          : {int(0.95*len(CHECKPOINTS))} / {len(CHECKPOINTS)}")
+print()
+print(f"Final estimate at N = {N_MAX:,}:  pi_hat = {pi_hat[-1]:.6f}   "
+      f"(true pi = {np.pi:.6f},  err = {abs(pi_hat[-1]-np.pi):.6f})")
